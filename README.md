@@ -13,8 +13,11 @@ gfx906. Passa tutta la regressione di La Ruota (17 gruppi di prove contro la CPU
 d'ambiente; MKL per la CPU; torchvision 0.30.0a0. Corregge due difetti di PyTorch su ROCm presenti
 anche nella wheel di AMD (softmax fp64 a 32 bit sopra i 1024 elementi, lstsq che non segnala il rango
 non pieno). Richiede il kit [rocm-marconi](https://github.com/2s-2solution/rocm-marconi) 2026.11.14
-o successivo. Sorgenti, patch e istruzioni in [`la-ruota/2.15/`](la-ruota/2.15/LEGGIMI.md); il
-pacchetto `la-ruota-gfx906-2.15-*.exe` è nella pagina Releases. La 2.5.1, descritta qui sotto,
+o successivo. Limite noto: il COMgr del kit ROCm 10.1 non compila i kernel assembly di MIOpen, che
+usa altri solver (risultati giusti, alcune convoluzioni forse più lente); lstsq su matrici singolari
+solo numericamente dà valori enormi invece dell'errore. Sorgenti, patch, istruzioni e limiti in
+[`la-ruota/2.15/`](la-ruota/2.15/LEGGIMI.md); il pacchetto `la-ruota-gfx906-2.15-*.exe` è nella
+pagina Releases. La 2.5.1, descritta qui sotto,
 resta disponibile e può convivere con la 2.15.
 
 ## Cosa fa
@@ -220,8 +223,11 @@ kit with **MIOpen 3.6** fixed for gfx906. It passes La Ruota's whole regression 
 against the CPU) with no environment variables; MKL on the CPU; torchvision 0.30.0a0. It fixes two
 PyTorch-on-ROCm bugs also present in AMD's wheel (fp64 softmax computed with a 32-bit exp above 1024
 elements; lstsq not reporting rank deficiency). Requires the
-[rocm-marconi](https://github.com/2s-2solution/rocm-marconi) kit 2026.11.14 or later. Sources,
-patches and instructions in [`la-ruota/2.15/`](la-ruota/2.15/LEGGIMI.md); the
+[rocm-marconi](https://github.com/2s-2solution/rocm-marconi) kit 2026.11.14 or later. Known limits:
+the ROCm 10.1 kit's COMgr does not compile MIOpen's assembly kernels, so MIOpen uses other solvers
+(correct results, some convolutions possibly slower); lstsq on numerically (not exactly) singular
+matrices returns huge values instead of raising. Sources, patches, instructions and limits in
+[`la-ruota/2.15/`](la-ruota/2.15/LEGGIMI.md); the
 `la-ruota-gfx906-2.15-*.exe` package is on the Releases page. The 2.5.1 build described below is
 still available and can coexist with 2.15.
 

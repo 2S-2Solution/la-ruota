@@ -18,7 +18,7 @@ kit di sviluppo ROCm 10.1 si installa con pip (`rocm-sdk-devel`). Restano:
 | PyTorch | tag `v2.15.0` (commit `31a77fc`) | 2 patch ([patches/](patches/)), build con MKL e code object V5 |
 | librerie ROCm 10.1 | wheel nightly di AMD `10.1.0a20260822` (`rocm.nightlies.amd.com/whl-multi-arch`) | nessuna modifica; si scaricano all'installazione |
 | runtime HIP | driver Adrenalin (runtime 5.7) | lo shim `amdhip64_7.dll` del kit [rocm-marconi](https://github.com/2s-2solution/rocm-marconi) offre le API di HIP 7 sopra il driver |
-| MIOpen | 3.6.0, rocm-libraries `416eae89` (lo stesso commit della nightly) | 5 patch, nel repository [miopen-gfx906](https://github.com/2s-2solution/miopen-gfx906) |
+| MIOpen | 3.6.0, rocm-libraries `416eae89` (lo stesso commit della nightly) | 5 patch, nel repository [miopen-gfx906](https://github.com/2s-2solution/miopen-gfx906); attive la 0004 e la 0005, le 0001-0003 no (vedi «Limiti noti») |
 | torchvision | ramo principale (0.30.0a0, commit `4260301`) | compilata contro questa torch |
 
 ## Le due patch di PyTorch
@@ -81,3 +81,23 @@ Radeon VII, Windows 10 22H2, driver Adrenalin 25.Q3, 14 novembre 2026:
 | code object | V5, caricati dal driver così come sono | V6 in kpack, convertiti dallo shim |
 
 `prova_torchvision.py`: nms, roi_align, deform_conv2d e ResNet-18 sulla GPU uguali alla CPU.
+
+## Limiti noti
+
+- **Il COMgr del kit ROCm 10.1 non assembla i kernel assembly di MIOpen.** L'azione
+  `ASSEMBLE_SOURCE_TO_RELOCATABLE` passa al linker le opzioni dell'assemblatore (`-Wa,-defsym,...`,
+  `-mno-xnack`) e lld le rifiuta (`lld: error: unknown argument`). Succede anche con la MIOpen 3.6 di
+  AMD non patchata. MIOpen salta quei solver (`ConvAsm*`, igemm assembly) e ne usa altri: i risultati
+  sono **giusti** (regressione 17/17), ma alcune convoluzioni possono essere più lente, e le patch
+  0001-0003 di MIOpen, che correggono proprio solver assembly, qui non entrano mai in gioco. Le patch
+  0004 e 0005 (reti ricorrenti) sono attive.
+- **lstsq su una matrice quasi singolare.** La patch 0002 segnala il rango non pieno quando la
+  diagonale di R ha uno zero esatto, come LAPACK `?trtrs`. Se la matrice è singolare solo
+  numericamente (fp32, `A = [[1, 2], [2, 4], [3, 6]]`), la QR della GPU lascia un pivot piccolissimo ma
+  non nullo: la GPU restituisce valori finiti enormi (`[5410732, -2705366]`) mentre la CPU solleva
+  `LinAlgError`. Il driver `gels` presuppone il rango pieno anche a monte; per matrici che possono
+  essere singolari usare `driver="gelsd"` sulla CPU o controllare il condizionamento.
+- **La cache dei kernel jiterator non si scrive** (`Failed to write temporarily kernel cache file`): il
+  nome del file contiene `gfx906:sramecc+:xnack-`, e su Windows i `:` non sono ammessi. Le operazioni
+  jiterator (per esempio su numeri complessi) si ricompilano in ogni processo: costa tempo, non
+  correttezza.
