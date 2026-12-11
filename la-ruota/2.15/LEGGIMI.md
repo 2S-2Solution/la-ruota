@@ -133,8 +133,11 @@ Radeon VII, Windows 10 22H2, driver Adrenalin 25.Q3, 14 novembre 2026:
 ## Corretti a dicembre 2026
 
 - **Kernel assembly di MIOpen.** Il LEGGIMI di novembre diceva che il COMgr della ROCm 10.1 non li
-  assemblava e che le patch MIOpen 0001-0003 restavano inattive. Non si riproduce: con cache vuota e
-  ogni solver imposto, `ConvAsmBwdWrW3x3`, `ConvAsmImplicitGemmV4R1DynamicWrw`, `ConvAsmBwdWrW1x1` e
-  `ConvAsm1x1U` si compilano col COMgr 3.4 della ROCm 10.1 e danno scarti tra 1e-7 e 2e-6 dalla CPU
-  (`verifica_miopen.py` di miopen-gfx906). Tutte e cinque le patch sono attive.
+  assemblava e che le patch MIOpen 0001-0003 restavano inattive. Era sbagliato: quelle prove caricavano
+  MIOpen fuori da PyTorch (MIOpenDriver) e Windows le dava la `amd_comgr.dll` di `System32`, una COMgr
+  2.5 del driver Adrenalin, che passa a lld le opzioni dell'assemblatore. In La Ruota 2.15
+  `torch._rocm_init` precarica la COMgr 3.4 del kit: con cache vuota e ogni solver imposto,
+  `ConvAsmBwdWrW3x3`, `ConvAsmImplicitGemmV4R1DynamicWrw`, `ConvAsmBwdWrW1x1` e `ConvAsm1x1U` si
+  compilano e danno scarti tra 1e-7 e 2e-6 dalla CPU (`verifica_miopen.py` di miopen-gfx906). Tutte e
+  cinque le patch sono attive, anche con la MIOpen del pacchetto di novembre.
 - **Uscita 127 dopo una RNN con dropout** e **cache jiterator** su Windows: patch 0003 e 0004.

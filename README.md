@@ -39,7 +39,8 @@ PyTorch su ROCm: softmax fp64 a 32 bit sopra i 1024 elementi e lstsq che non seg
 pieno (presenti anche nella wheel di AMD; da novembre), e da dicembre l'uscita con codice 127 a fine
 processo dopo ogni GRU/LSTM con dropout sulla GPU e la cache dei kernel jiterator che su Windows non
 si scriveva. Le cinque patch MIOpen per gfx906 sono tutte attive: il limite «il COMgr della ROCm 10.1
-non assembla i kernel di MIOpen» scritto a novembre non si riproduce. Richiede il kit
+non assembla i kernel di MIOpen» scritto a novembre era sbagliato (le prove fuori da PyTorch usavano la
+COMgr 2.5 del driver, in `System32`; PyTorch precarica quella del kit). Richiede il kit
 [rocm-marconi](https://github.com/2s-2solution/rocm-marconi) 2026.11.14 o successivo. Sorgenti,
 patch, istruzioni e limiti in [`la-ruota/2.15/`](la-ruota/2.15/LEGGIMI.md); il pacchetto
 `la-ruota-gfx906-2.15-*.exe` è nella pagina Releases. La 2.5.1, descritta qui sotto, resta
@@ -274,7 +275,8 @@ softmax computed with a 32-bit exp above 1024 elements and lstsq not reporting r
 AMD's wheel; since November), and since December the exit code 127 at process exit after any GRU/LSTM
 with dropout on the GPU, and the jiterator kernel cache that could not be written on Windows. All five
 MIOpen gfx906 patches are active: the November note "the ROCm 10.1 COMgr does not assemble MIOpen's
-kernels" does not reproduce. Requires the [rocm-marconi](https://github.com/2s-2solution/rocm-marconi)
+kernels" was wrong (tests outside PyTorch picked up the driver's COMgr 2.5 in `System32`; PyTorch
+preloads the kit's). Requires the [rocm-marconi](https://github.com/2s-2solution/rocm-marconi)
 kit 2026.11.14 or later. Sources, patches, instructions and limits in
 [`la-ruota/2.15/`](la-ruota/2.15/LEGGIMI.md); the `la-ruota-gfx906-2.15-*.exe` package is on the
 Releases page. The 2.5.1 build described below is still available and can coexist with 2.15.
