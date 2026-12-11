@@ -1,6 +1,6 @@
 # La Ruota 2.15 — PyTorch 2.15.0 ROCm nativo per Radeon VII (gfx906) su Windows
 
-**2S · 2Solution** · novembre 2026
+**2S · 2Solution** · novembre 2026, aggiornata l'11 dicembre 2026
 
 La Ruota 2.15 è PyTorch **2.15.0** compilato per la **AMD Radeon VII (gfx906)** su Windows con il
 kit **ROCm 10.1** di AMD (TheRock), con **MIOpen 3.6** corretta per gfx906. Il pacchetto di
@@ -15,13 +15,14 @@ kit di sviluppo ROCm 10.1 si installa con pip (`rocm-sdk-devel`). Restano:
 
 | pezzo | da dove | cosa fa La Ruota |
 |---|---|---|
-| PyTorch | tag `v2.15.0` (commit `31a77fc`) | 2 patch ([patches/](patches/)), build con MKL e code object V5 |
+| PyTorch | tag `v2.15.0` (commit `31a77fc`) | 4 patch ([patches/](patches/)), build con MKL e code object V5 |
 | librerie ROCm 10.1 | wheel nightly di AMD `10.1.0a20260822` (`rocm.nightlies.amd.com/whl-multi-arch`) | nessuna modifica; si scaricano all'installazione |
 | runtime HIP | driver Adrenalin (runtime 5.7) | lo shim `amdhip64_7.dll` del kit [rocm-marconi](https://github.com/2s-2solution/rocm-marconi) offre le API di HIP 7 sopra il driver |
-| MIOpen | 3.6.0, rocm-libraries `416eae89` (lo stesso commit della nightly) | 5 patch, nel repository [miopen-gfx906](https://github.com/2s-2solution/miopen-gfx906); attive la 0004 e la 0005, le 0001-0003 no (vedi «Limiti noti») |
+| MIOpen | 3.6.0, rocm-libraries `416eae89` (lo stesso commit della nightly) | 5 patch, nel repository [miopen-gfx906](https://github.com/2s-2solution/miopen-gfx906); tutte attive |
 | torchvision | ramo principale (0.30.0a0, commit `4260301`) | compilata contro questa torch |
+| ponte rocblas-det | kit [rocm-marconi](https://github.com/2s-2solution/rocm-marconi/tree/main/rocblas-det), MIT | davanti alla `rocblas.dll` della wheel AMD: GEMM fp32 ripetibili al bit (vedi sotto) |
 
-## Le due patch di PyTorch
+## Le quattro patch di PyTorch
 
 - **[0001](patches/0001-ROCm-softmax-exp-a-64-bit-per-fp64-dim-1024.patch) — softmax fp64.** In
   `aten/src/ATen/native/cuda/SoftMax.cu`, nel ramo `USE_ROCM`, per righe di più di 1024 elementi
@@ -34,6 +35,20 @@ kit di sviluppo ROCm 10.1 si installa con pip (`rocm-sdk-devel`). Restano:
   una matrice a rango non pieno la GPU restituisce inf/nan senza errore, mentre la CPU e il ramo in
   lotto sollevano `LinAlgError`. Ora `infos` riceve l'indice del primo zero sulla diagonale di R, come
   fa LAPACK `?trtrs`, e l'errore sale come sulla CPU, senza sincronizzazioni in più.
+
+- **[0003](patches/0003-miopen-RNN-cache-dello-stato-dropout-mai-distrutta-u.patch) — uscita 127 dopo
+  una RNN con dropout** (dicembre 2026). In `aten/src/ATen/native/miopen/RNN_miopen.cpp` la cache dello
+  stato del dropout è uno statico di funzione: a fine processo il suo distruttore chiama
+  `event->synchronize()` e `raw_delete()` quando il runtime HIP è già chiuso, l'eccezione esce dal
+  distruttore e il processo termina con codice 127, dopo aver finito il lavoro, per ogni GRU/LSTM/RNN
+  con `dropout > 0` sulla GPU. Ora la cache è allocata con `new` e lasciata al sistema operativo. Chi ha
+  il pacchetto 2026.11.15 può aggirarlo chiamando `torch._C._cudnn_clear_dropout_state()` prima di
+  uscire (per esempio con `atexit`).
+- **[0004](patches/0004-jiterator-ROCm-niente-nel-nome-del-file-di-cache-Win.patch) — cache jiterator su
+  Windows** (dicembre 2026). Il nome del file di cache contiene `gcnArchName`
+  (`gfx906:sramecc+:xnack-`) e su Windows i `:` non sono ammessi: ogni scrittura falliva
+  (`Failed to write temporarily kernel cache file`) e i kernel jiterator si ricompilavano in ogni
+  processo. I `:` diventano `_`.
 
 Le patch toccano i sorgenti `cuda/`; dopo hipify vanno applicate anche alle copie `hip/` generate
 (oppure si lancia hipify dopo averle applicate).
@@ -66,8 +81,27 @@ parallelo su 32 GB di RAM.
 [installatore/](installatore/) contiene gli script del pacchetto. `installa.ps1` crea un venv,
 scarica le librerie ROCm da AMD, installa le wheel di La Ruota, mette lo shim di Marconi e la MIOpen
 3.6 al posto dei file corrispondenti delle wheel AMD e scrive i percorsi di MIOpen in un `.pth` del
-solo ambiente di La Ruota. `verifica.py` confronta GPU e CPU (matmul, conv RGB, LSTM a 2 strati,
-softmax fp64, lstsq, MKL, compilazione MIOpen).
+solo ambiente di La Ruota. Dal pacchetto di dicembre mette anche il ponte rocblas-det:
+rinomina la `rocblas.dll` della wheel AMD in `rocblas_ruota101.dll` e mette il ponte al suo posto,
+solo se lo sha256 dell'originale è quello per cui il ponte è costruito (`7080F485…`), altrimenti si
+ferma; `-SenzaPonte` lo salta. `verifica.py` confronta GPU e CPU (matmul, conv RGB, LSTM a 2 strati,
+softmax fp64, lstsq, MKL, compilazione MIOpen) e da dicembre controlla anche che una GEMM 192×64×6144
+ripeta al bit, che un processo con una GRU con dropout esca con 0 e che la cache jiterator si scriva.
+
+## GEMM fp32 ripetibili al bit (ponte rocblas-det, dicembre 2026)
+
+Con `torch.use_deterministic_algorithms` spento PyTorch permette a hipBLAS le addizioni atomiche, e
+Tensile sceglie per le GEMM strette e lunghe lo split-K «GlobalSplitU» con addizioni atomiche, che
+sommano in ordine diverso a ogni esecuzione. Senza ponte, con la rocBLAS della ROCm 10.1, 18
+combinazioni di GEMM su 51 (17 forme × 3 trasposizioni, 30 ripetizioni) non si ripetono al bit, e un
+addestramento ripetuto dà pesi diversi (una GRU a 2 strati: 11 parametri su 12). Il ponte
+[rocblas-det](https://github.com/2s-2solution/rocm-marconi/tree/main/rocblas-det) vieta sempre le
+atomiche e manda le GEMM fp32 strette e lunghe a un kernel split-K a ordine fisso: 0 combinazioni su
+51, 0 parametri su 12. 16×16×65536 passa da 0,9-4,4 ms a 0,25-0,27 ms, 32×96×36000 da 1,2-1,8 ms a
+0,30 ms; 4096³ resta a 12,3 ms; dove rocBLAS usava le atomiche costa 10-60 µs in più.
+`ROCBLAS_DET=0` lo rende un passante puro, `ROCBLAS_DET_KERNEL=0` lascia solo il divieto delle
+atomiche. Vale per la stessa scheda, le stesse librerie e lo stesso ponte (non rende la GPU uguale
+alla CPU); index_add, scatter e simili richiedono ancora `torch.use_deterministic_algorithms(True)`.
 
 ## Risultati misurati
 
@@ -84,20 +118,23 @@ Radeon VII, Windows 10 22H2, driver Adrenalin 25.Q3, 14 novembre 2026:
 
 ## Limiti noti
 
-- **Il COMgr del kit ROCm 10.1 non assembla i kernel assembly di MIOpen.** L'azione
-  `ASSEMBLE_SOURCE_TO_RELOCATABLE` passa al linker le opzioni dell'assemblatore (`-Wa,-defsym,...`,
-  `-mno-xnack`) e lld le rifiuta (`lld: error: unknown argument`). Succede anche con la MIOpen 3.6 di
-  AMD non patchata. MIOpen salta quei solver (`ConvAsm*`, igemm assembly) e ne usa altri: i risultati
-  sono **giusti** (regressione 17/17), ma alcune convoluzioni possono essere più lente, e le patch
-  0001-0003 di MIOpen, che correggono proprio solver assembly, qui non entrano mai in gioco. Le patch
-  0004 e 0005 (reti ricorrenti) sono attive.
+- **`torch.backends.cudnn.benchmark = True` vuol dire autotuning di MIOpen.** Dalla 2.6 PyTorch chiede a
+  MIOpen la ricerca esaustiva quando `benchmark` è acceso (la 2.5 non la chiedeva mai). Per una forma
+  di convoluzione che il database di MIOpen non conosce la prima esecuzione può durare minuti
+  (`ConvAsm1x1U`: 2.673 configurazioni, circa 14 minuti); il risultato resta nella cache di MIOpen.
+  Con `benchmark = False` MIOpen sceglie senza autotuning.
 - **lstsq su una matrice quasi singolare.** La patch 0002 segnala il rango non pieno quando la
   diagonale di R ha uno zero esatto, come LAPACK `?trtrs`. Se la matrice è singolare solo
   numericamente (fp32, `A = [[1, 2], [2, 4], [3, 6]]`), la QR della GPU lascia un pivot piccolissimo ma
   non nullo: la GPU restituisce valori finiti enormi (`[5410732, -2705366]`) mentre la CPU solleva
   `LinAlgError`. Il driver `gels` presuppone il rango pieno anche a monte; per matrici che possono
   essere singolari usare `driver="gelsd"` sulla CPU o controllare il condizionamento.
-- **La cache dei kernel jiterator non si scrive** (`Failed to write temporarily kernel cache file`): il
-  nome del file contiene `gfx906:sramecc+:xnack-`, e su Windows i `:` non sono ammessi. Le operazioni
-  jiterator (per esempio su numeri complessi) si ricompilano in ogni processo: costa tempo, non
-  correttezza.
+
+## Corretti a dicembre 2026
+
+- **Kernel assembly di MIOpen.** Il LEGGIMI di novembre diceva che il COMgr della ROCm 10.1 non li
+  assemblava e che le patch MIOpen 0001-0003 restavano inattive. Non si riproduce: con cache vuota e
+  ogni solver imposto, `ConvAsmBwdWrW3x3`, `ConvAsmImplicitGemmV4R1DynamicWrw`, `ConvAsmBwdWrW1x1` e
+  `ConvAsm1x1U` si compilano col COMgr 3.4 della ROCm 10.1 e danno scarti tra 1e-7 e 2e-6 dalla CPU
+  (`verifica_miopen.py` di miopen-gfx906). Tutte e cinque le patch sono attive.
+- **Uscita 127 dopo una RNN con dropout** e **cache jiterator** su Windows: patch 0003 e 0004.

@@ -6,19 +6,44 @@
 > Il README originale di PyTorch è in [README-PyTorch.md](README-PyTorch.md).
 > PyTorch è opera di Meta Platforms e dei suoi contributori (licenza BSD-3, [LICENSE](LICENSE)).
 
-## Novità: La Ruota 2.15 (novembre 2026)
+## Novità di dicembre 2026: GEMM ripetibili al bit e La Ruota 2.15 corretta
 
-**PyTorch 2.15.0** per la Radeon VII, sul kit **ROCm 10.1** di AMD e con **MIOpen 3.6** corretta per
-gfx906. Passa tutta la regressione di La Ruota (17 gruppi di prove contro la CPU) senza variabili
-d'ambiente; MKL per la CPU; torchvision 0.30.0a0. Corregge due difetti di PyTorch su ROCm presenti
-anche nella wheel di AMD (softmax fp64 a 32 bit sopra i 1024 elementi, lstsq che non segnala il rango
-non pieno). Richiede il kit [rocm-marconi](https://github.com/2s-2solution/rocm-marconi) 2026.11.14
-o successivo. Limite noto: il COMgr del kit ROCm 10.1 non compila i kernel assembly di MIOpen, che
-usa altri solver (risultati giusti, alcune convoluzioni forse più lente); lstsq su matrici singolari
-solo numericamente dà valori enormi invece dell'errore. Sorgenti, patch, istruzioni e limiti in
-[`la-ruota/2.15/`](la-ruota/2.15/LEGGIMI.md); il pacchetto `la-ruota-gfx906-2.15-*.exe` è nella
-pagina Releases. La 2.5.1, descritta qui sotto,
-resta disponibile e può convivere con la 2.15.
+**GEMM fp32 ripetibili al bit (2.5 e 2.15).** Con `torch.use_deterministic_algorithms` spento (il
+predefinito) PyTorch permette a hipBLAS le addizioni atomiche, e su gfx906 Tensile sceglie per le GEMM
+strette e lunghe (uscita piccola, somma lunga: tipicamente i gradienti dei pesi) lo split-K
+«GlobalSplitU» con addizioni atomiche, che sommano in ordine diverso a ogni esecuzione. Lo stesso
+addestramento dà allora pesi diversi a ogni ripetizione: su 51 combinazioni di GEMM (17 forme × 3
+trasposizioni, 30 ripetizioni) non ripetibili 11 nella 2.5 e 18 nella 2.15; la 192×64×6144 dà un
+risultato diverso a ogni ripetizione. I pacchetti di dicembre installano il ponte
+[rocblas-det](https://github.com/2s-2solution/rocm-marconi/tree/main/rocblas-det) del kit
+rocm-marconi davanti a rocBLAS: atomiche sempre vietate e un kernel split-K a ordine fisso per le
+forme strette e lunghe. Risultato: **0 combinazioni non ripetibili su 51** in tutte e due le versioni;
+una GRU a 2 strati addestrata tre volte passa da 11 parametri su 12 diversi al bit a 0 su 12. Le forme
+strette diventano anche più veloci (16×16×65536: da 0,9-6,6 ms a 0,23-0,27 ms; 32×96×36000: da
+1,2-6,7 ms a 0,29-0,30 ms); 4096³ resta a 12,3 ms. Costo: 10-60 µs in più sulle forme dove rocBLAS
+usava le atomiche. `ROCBLAS_DET=0` lo rende un passante puro, `ROCBLAS_DET_KERNEL=0` lascia solo il
+divieto delle atomiche; `installa.cmd -SenzaPonte` non lo installa. Limiti: ripetibile a parità di
+ponte, librerie e scheda (non uguale alla CPU), solo gfx906, solo fp32 nel kernel (fp16 e GEMM a lotti
+solo con le atomiche vietate); index_add, scatter e simili richiedono ancora
+`torch.use_deterministic_algorithms(True)`.
+
+**La Ruota 2.5, pacchetto di dicembre.** Oltre al ponte porta la MIOpen 3.5.2 con le patch 0001-0005
+(pacchetto [miopen-gfx906](https://github.com/2s-2solution/miopen-gfx906) 2026.11.21) al posto di
+quella della wheel, che ha solo le 0001-0003: la 0005 corregge una corsa nelle RNN a più stream (che
+`torch\__init__.py` tiene comunque spente), la 0004 le tiene spente su Windows. La wheel non cambia.
+
+**La Ruota 2.15** — **PyTorch 2.15.0** per la Radeon VII, sul kit **ROCm 10.1** di AMD e con
+**MIOpen 3.6** corretta per gfx906. Passa tutta la regressione di La Ruota (17 gruppi di prove contro
+la CPU) senza variabili d'ambiente; MKL per la CPU; torchvision 0.30.0a0. Corregge quattro difetti di
+PyTorch su ROCm: softmax fp64 a 32 bit sopra i 1024 elementi e lstsq che non segnala il rango non
+pieno (presenti anche nella wheel di AMD; da novembre), e da dicembre l'uscita con codice 127 a fine
+processo dopo ogni GRU/LSTM con dropout sulla GPU e la cache dei kernel jiterator che su Windows non
+si scriveva. Le cinque patch MIOpen per gfx906 sono tutte attive: il limite «il COMgr della ROCm 10.1
+non assembla i kernel di MIOpen» scritto a novembre non si riproduce. Richiede il kit
+[rocm-marconi](https://github.com/2s-2solution/rocm-marconi) 2026.11.14 o successivo. Sorgenti,
+patch, istruzioni e limiti in [`la-ruota/2.15/`](la-ruota/2.15/LEGGIMI.md); il pacchetto
+`la-ruota-gfx906-2.15-*.exe` è nella pagina Releases. La 2.5.1, descritta qui sotto, resta
+disponibile e può convivere con la 2.15.
 
 ## Cosa fa
 
@@ -218,18 +243,41 @@ vedi [la-ruota/NOTICE](la-ruota/NOTICE).
 <a name="english"></a>
 # English
 
-**New: La Ruota 2.15 (November 2026)** — **PyTorch 2.15.0** for the Radeon VII on AMD's **ROCm 10.1**
-kit with **MIOpen 3.6** fixed for gfx906. It passes La Ruota's whole regression (17 test groups
-against the CPU) with no environment variables; MKL on the CPU; torchvision 0.30.0a0. It fixes two
-PyTorch-on-ROCm bugs also present in AMD's wheel (fp64 softmax computed with a 32-bit exp above 1024
-elements; lstsq not reporting rank deficiency). Requires the
-[rocm-marconi](https://github.com/2s-2solution/rocm-marconi) kit 2026.11.14 or later. Known limits:
-the ROCm 10.1 kit's COMgr does not compile MIOpen's assembly kernels, so MIOpen uses other solvers
-(correct results, some convolutions possibly slower); lstsq on numerically (not exactly) singular
-matrices returns huge values instead of raising. Sources, patches, instructions and limits in
-[`la-ruota/2.15/`](la-ruota/2.15/LEGGIMI.md); the
-`la-ruota-gfx906-2.15-*.exe` package is on the Releases page. The 2.5.1 build described below is
-still available and can coexist with 2.15.
+**New in December 2026: bit-reproducible GEMMs and a fixed La Ruota 2.15.**
+
+*Bit-reproducible fp32 GEMMs (2.5 and 2.15).* With `torch.use_deterministic_algorithms` off (the
+default) PyTorch lets hipBLAS use atomics, and on gfx906 Tensile picks, for narrow-and-long GEMMs
+(small output, long reduction: typically weight gradients), "GlobalSplitU" split-K with atomic adds,
+whose summation order changes on every run. The same training then gives different weights on every
+repetition: out of 51 GEMM combinations (17 shapes × 3 transpositions, 30 repetitions) 11 are not
+reproducible on 2.5 and 18 on 2.15; 192×64×6144 differs on every run. The December packages install
+the [rocblas-det](https://github.com/2s-2solution/rocm-marconi/tree/main/rocblas-det) bridge from the
+rocm-marconi kit in front of rocBLAS: atomics always disabled and a fixed-order split-K kernel for
+narrow-and-long shapes. Result: **0 non-reproducible combinations out of 51** on both; a 2-layer GRU
+trained three times goes from 11 of 12 parameters differing bitwise to 0 of 12. Narrow shapes also get
+faster (16×16×65536: 0.9-6.6 ms → 0.23-0.27 ms; 32×96×36000: 1.2-6.7 ms → 0.29-0.30 ms); 4096³ stays
+at 12.3 ms. Cost: 10-60 µs more on the shapes where rocBLAS used atomics. `ROCBLAS_DET=0` makes it a
+pure pass-through, `ROCBLAS_DET_KERNEL=0` keeps only the atomics ban; `installa.cmd -SenzaPonte` skips
+it. Limits: reproducible for the same bridge, libraries and card (not equal to the CPU), gfx906 only,
+fp32 only in the kernel (fp16 and batched GEMMs get only the atomics ban); index_add, scatter and
+similar still need `torch.use_deterministic_algorithms(True)`.
+
+*La Ruota 2.5, December package.* Besides the bridge it ships MIOpen 3.5.2 with patches 0001-0005
+([miopen-gfx906](https://github.com/2s-2solution/miopen-gfx906) package 2026.11.21) in place of the
+wheel's, which has only 0001-0003: 0005 fixes a race in multi-stream RNNs (which `torch\__init__.py`
+keeps off anyway), 0004 keeps them off on Windows. The wheel is unchanged.
+
+*La Ruota 2.15* — **PyTorch 2.15.0** for the Radeon VII on AMD's **ROCm 10.1** kit with **MIOpen 3.6**
+fixed for gfx906. It passes La Ruota's whole regression (17 test groups against the CPU) with no
+environment variables; MKL on the CPU; torchvision 0.30.0a0. It fixes four PyTorch-on-ROCm bugs: fp64
+softmax computed with a 32-bit exp above 1024 elements and lstsq not reporting rank deficiency (also in
+AMD's wheel; since November), and since December the exit code 127 at process exit after any GRU/LSTM
+with dropout on the GPU, and the jiterator kernel cache that could not be written on Windows. All five
+MIOpen gfx906 patches are active: the November note "the ROCm 10.1 COMgr does not assemble MIOpen's
+kernels" does not reproduce. Requires the [rocm-marconi](https://github.com/2s-2solution/rocm-marconi)
+kit 2026.11.14 or later. Sources, patches, instructions and limits in
+[`la-ruota/2.15/`](la-ruota/2.15/LEGGIMI.md); the `la-ruota-gfx906-2.15-*.exe` package is on the
+Releases page. The 2.5.1 build described below is still available and can coexist with 2.15.
 
 **La Ruota** ("the wheel") is **PyTorch 2.5.1 built natively for ROCm on Windows** for the
 AMD **Radeon VII (gfx906)**, a card AMD no longer supports on Windows and for which no

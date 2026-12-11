@@ -1,0 +1,39 @@
+From 07bb23ee08e58c22134d8055232a6799be6cb89c Mon Sep 17 00:00:00 2001
+From: 2 Solution <info@2solution.it>
+Date: Fri, 11 Dec 2026 20:33:34 +0100
+Subject: [PATCH 3/4] miopen RNN: cache dello stato dropout mai distrutta
+ (uscita 127 a fine processo)
+
+dropout_state_cache era uno statico di funzione: alla chiusura del processo il suo distruttore
+chiamava event->synchronize() e raw_delete() dopo lo spegnimento del runtime HIP; l'eccezione
+usciva dal distruttore e il processo terminava (127 su Windows) dopo ogni RNN con dropout > 0.
+Ora la cache e' allocata con new e lasciata al sistema operativo.
+---
+ aten/src/ATen/native/miopen/RNN_miopen.cpp | 9 +++++++--
+ 1 file changed, 7 insertions(+), 2 deletions(-)
+
+diff --git a/aten/src/ATen/native/miopen/RNN_miopen.cpp b/aten/src/ATen/native/miopen/RNN_miopen.cpp
+index df8d0e7b..2cc62ac9 100644
+--- a/aten/src/ATen/native/miopen/RNN_miopen.cpp
++++ b/aten/src/ATen/native/miopen/RNN_miopen.cpp
+@@ -149,10 +149,15 @@ namespace {
+ 
+     // Each state is ~0.75 MB and allocated lazily, so caching one per device is
+     // cheap. Process-lifetime state; released via _miopen_clear_dropout_state().
++    // Deliberately leaked: a function-local static would be destroyed at process
++    // exit, after the HIP runtime has shut down, and ~DropoutState() would then
++    // call event->synchronize() and raw_delete() on a dead runtime; the exception
++    // escapes the destructor and the process terminates (exit code 127 on
++    // Windows) after any RNN with dropout > 0. The OS reclaims the memory.
+     std::vector<std::unique_ptr<DropoutState>>& dropout_state_cache() {
+-        static std::vector<std::unique_ptr<DropoutState>> cache(
++        static auto* cache = new std::vector<std::unique_ptr<DropoutState>>(
+             static_cast<size_t>(c10::cuda::device_count()));
+-        return cache;
++        return *cache;
+     }
+ 
+     std::mutex& dropout_state_cache_mutex() {
+-- 
+2.54.0.windows.1
+

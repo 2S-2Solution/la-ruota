@@ -1,13 +1,14 @@
 # La Ruota 2.15 - installazione (PyTorch 2.15 ROCm nativo per AMD Radeon VII, gfx906)
 # Solo ASCII: PowerShell 5.1 legge l'UTF-8 senza BOM come ANSI.
 # Uso: installa.cmd [-Destinazione <cartella>] [-Python <python.exe 3.12>] [-Marconi <cartella del kit>]
-#                   [-SenzaVerifica] [-Sovrascrivi]
+#                   [-SenzaVerifica] [-Sovrascrivi] [-SenzaPonte]
 param(
     [string]$Destinazione = (Join-Path $env:LOCALAPPDATA '2S\la-ruota-2.15'),
     [string]$Python = '',
     [string]$Marconi = '',
     [switch]$SenzaVerifica,
-    [switch]$Sovrascrivi
+    [switch]$Sovrascrivi,
+    [switch]$SenzaPonte
 )
 $ErrorActionPreference = 'Stop'
 $qui = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -122,6 +123,25 @@ New-Item -ItemType Directory -Force $db | Out-Null
 Copy-Item (Join-Path $qui 'miopen\db\*') $db -Force
 Write-Host '  shim HIP 7 di Marconi e MIOpen 3.6 di La Ruota al loro posto'
 
+# 4b. Ponte rocblas-det (rocm-marconi, MIT): GEMM fp32 ripetibili al bit su gfx906. Vale solo per la
+#     rocblas.dll per cui e' costruito: se lo sha256 dell'originale non corrisponde ci si ferma.
+$shaRocblas = '7080F485E088AC8EC4DD07B27B408C948978C7DB0FB99B49C20D725B821A4508'
+$shaPonte = '19D5FB8EDA7F76898C0B5319A296E05B37599539324A879E08328F83333DFBA2'
+$ponte = 'nessuno'
+if (-not $SenzaPonte) {
+    $rb = Join-Path $binLib 'rocblas.dll'
+    $orig = Join-Path $binLib 'rocblas_ruota101.dll'
+    $src = Join-Path $qui 'rocblas-det\rocblas.dll'
+    if ((Get-FileHash -Algorithm SHA256 -LiteralPath $rb).Hash -ne $shaRocblas) {
+        Esci "rocblas.dll della wheel AMD diversa da quella prevista: il ponte rocblas-det non vale per lei (usare -SenzaPonte)"
+    }
+    if ((Get-FileHash -Algorithm SHA256 -LiteralPath $src).Hash -ne $shaPonte) { Esci "ponte rocblas-det del pacchetto alterato: $src" }
+    Move-Item -LiteralPath $rb -Destination $orig -Force
+    Copy-Item -LiteralPath $src -Destination $rb -Force
+    $ponte = 'rocblas-det'
+    Write-Host '  ponte rocblas-det al suo posto (GEMM fp32 ripetibili; ROCBLAS_DET=0 lo spegne)'
+}
+
 # 5. Cache di MIOpen propria (vuota) e percorsi impostati per il solo Python di La Ruota
 if (Test-Path $cacheMiopen) { Remove-Item -LiteralPath $cacheMiopen -Recurse -Force }
 New-Item -ItemType Directory -Force $cacheMiopen | Out-Null
@@ -138,6 +158,7 @@ Set-Content -LiteralPath (Join-Path $Destinazione $marca) -Encoding ASCII -Value
     "cartella=$Destinazione",
     "shim=$shim",
     "cache_miopen=$cacheMiopen",
+    "ponte_rocblas=$ponte",
     'variabili_utente=nessuna'
 )
 

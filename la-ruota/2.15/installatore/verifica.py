@@ -206,6 +206,56 @@ def p_miopen_compila():
         return float(r.stdout.strip().splitlines()[-1])
 
 
+def p_gemm_ripetibile():
+    """GEMM fp32 stretta e lunga (192x64, somma 6144): col ponte rocblas-det deve ripetere al bit."""
+    a, b = torch.randn(192, 6144), torch.randn(6144, 64)
+    ag, bg = a.cuda(), b.cuda()
+    uscite = [(ag @ bg).cpu() for _ in range(8)]
+    diversi = sum(not torch.equal(u, uscite[0]) for u in uscite[1:])
+    riga("GEMM 192x64x6144 ripetuta", f"{diversi} risultati diversi su 7 ripetizioni")
+    if diversi:
+        raise RuntimeError(f"GEMM fp32 non ripetibile al bit ({diversi}/7): ponte rocblas-det assente?")
+    return scarto(uscite[0], a @ b)
+
+
+FIGLIO_DROPOUT = r'''
+import torch
+m = torch.nn.GRU(16, 32, num_layers=2, dropout=0.2, batch_first=True).cuda()
+m(torch.randn(4, 10, 16).cuda())[0].sum().backward()
+torch.cuda.synchronize()
+print("fatto")
+'''
+
+
+def p_uscita_dropout():
+    """GRU con dropout sulla GPU: il processo deve uscire con 0 (prima della 2026.12 usciva con 127)."""
+    r = subprocess.run([sys.executable, "-I", "-c", FIGLIO_DROPOUT], capture_output=True, text=True, timeout=600)
+    if r.returncode != 0 or "fatto" not in r.stdout:
+        raise RuntimeError(f"uscita {r.returncode}: {(r.stderr or r.stdout).strip()[-160:]}")
+    return 0.0
+
+
+FIGLIO_JIT = r'''
+import torch
+f = torch.cuda.jiterator._create_jit_fn("template <typename T> T verifica_jit(T x, T y) { return x * y + T(1); }")
+a, b = torch.randn(1000), torch.randn(1000)
+print(((f(a.cuda(), b.cuda()).cpu() - (a * b + 1)).abs().max()).item())
+'''
+
+
+def p_jiterator_cache():
+    """Kernel jiterator: risultato giusto e file scritto nella cache (su Windows il nome non deve avere ':')."""
+    with tempfile.TemporaryDirectory() as d:
+        env = dict(os.environ, PYTORCH_KERNEL_CACHE_PATH=d)
+        r = subprocess.run([sys.executable, "-I", "-c", FIGLIO_JIT], env=env, capture_output=True, text=True, timeout=600)
+        if r.returncode != 0:
+            raise RuntimeError((r.stderr or r.stdout).strip().splitlines()[-1][:200])
+        scritti = [f for f in glob.glob(os.path.join(d, "**", "*"), recursive=True) if os.path.isfile(f)]
+        if not scritti:
+            raise RuntimeError("la cache dei kernel jiterator non e' stata scritta")
+        return float(r.stdout.strip().splitlines()[-1])
+
+
 prova("matmul fp32 1024", p_matmul, 1e-4)
 prova("conv 3x3 RGB, gradiente", p_conv, 1e-4)
 prova("LSTM 2 strati, 40 passi", p_lstm, 1e-4)
@@ -213,6 +263,9 @@ prova("softmax fp64, righe 3000", p_softmax64, 1e-12)
 prova("lstsq, rango non pieno", p_lstsq, 0.5)
 prova("matmul CPU (MKL)", p_cpu_mkl, 0.5)
 prova("MIOpen compila con hipRTC", p_miopen_compila, 1e-4)
+prova("GEMM fp32 ripetibile al bit", p_gemm_ripetibile, 1e-4)
+prova("GRU con dropout, uscita pulita", p_uscita_dropout, 0.5)
+prova("jiterator, cache su disco", p_jiterator_cache, 1e-5)
 print(f"  durata totale              {time.time() - t0:.1f} s (la prima volta MIOpen compila i kernel)")
 
 if problemi:

@@ -1,0 +1,67 @@
+From bf4c57d650bec4488d658580babd33fc067ccdc5 Mon Sep 17 00:00:00 2001
+From: 2 Solution <info@2solution.it>
+Date: Fri, 11 Dec 2026 20:33:34 +0100
+Subject: [PATCH 4/4] jiterator ROCm: niente ':' nel nome del file di cache
+ (Windows)
+
+gcnArchName contiene le caratteristiche del bersaglio (gfx906:sramecc+:xnack-) e su Windows
+i ':' non sono ammessi nei nomi di file: ogni scrittura della cache falliva e i kernel jiterator
+si ricompilavano in ogni processo. I ':' diventano '_'.
+---
+ aten/src/ATen/native/cuda/jit_utils.cpp | 7 ++++++-
+ aten/src/ATen/native/hip/jit_utils.cpp  | 7 ++++++-
+ 2 files changed, 12 insertions(+), 2 deletions(-)
+
+diff --git a/aten/src/ATen/native/cuda/jit_utils.cpp b/aten/src/ATen/native/cuda/jit_utils.cpp
+index e1ac608f..ea1fce28 100644
+--- a/aten/src/ATen/native/cuda/jit_utils.cpp
++++ b/aten/src/ATen/native/cuda/jit_utils.cpp
+@@ -13,6 +13,7 @@
+ #include <ATen/native/cuda/reduction_template.cuh>
+ #include <c10/util/Exception.h>
+ #include <c10/util/ScopeExit.h>
++#include <algorithm>
+ #include <sstream>
+ #include <fstream>
+ #include <cstdio>
+@@ -1562,7 +1563,11 @@ NvrtcFunction jit_pwise_function(
+     ss << *cache_dir << '/';
+     ss << kernel_name;
+ #ifdef USE_ROCM
+-    ss << "_arch" << prop->gcnArchName;
++    // gcnArchName carries target features ("gfx906:sramecc+:xnack-"); ':' is not
++    // allowed in Windows file names, so every cache write failed there.
++    std::string arch_name = prop->gcnArchName;
++    std::replace(arch_name.begin(), arch_name.end(), ':', '_');
++    ss << "_arch" << arch_name;
+ #else
+     ss << "_arch" << cuda_major << '.' << cuda_minor;
+ #endif
+diff --git a/aten/src/ATen/native/hip/jit_utils.cpp b/aten/src/ATen/native/hip/jit_utils.cpp
+index 2b54e1fd..47dbd5b2 100644
+--- a/aten/src/ATen/native/hip/jit_utils.cpp
++++ b/aten/src/ATen/native/hip/jit_utils.cpp
+@@ -15,6 +15,7 @@
+ #include <ATen/native/hip\reduction_template.cuh>
+ #include <c10/util/Exception.h>
+ #include <c10/util/ScopeExit.h>
++#include <algorithm>
+ #include <sstream>
+ #include <fstream>
+ #include <cstdio>
+@@ -1564,7 +1565,11 @@ NvrtcFunction jit_pwise_function(
+     ss << *cache_dir << '/';
+     ss << kernel_name;
+ #ifdef USE_ROCM
+-    ss << "_arch" << prop->gcnArchName;
++    // gcnArchName carries target features ("gfx906:sramecc+:xnack-"); ':' is not
++    // allowed in Windows file names, so every cache write failed there.
++    std::string arch_name = prop->gcnArchName;
++    std::replace(arch_name.begin(), arch_name.end(), ':', '_');
++    ss << "_arch" << arch_name;
+ #else
+     ss << "_arch" << cuda_major << '.' << cuda_minor;
+ #endif
+-- 
+2.54.0.windows.1
+
