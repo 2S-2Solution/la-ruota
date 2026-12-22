@@ -15,14 +15,14 @@ kit di sviluppo ROCm 10.1 si installa con pip (`rocm-sdk-devel`). Restano:
 
 | pezzo | da dove | cosa fa La Ruota |
 |---|---|---|
-| PyTorch | tag `v2.15.0` (commit `31a77fc`) | 4 patch ([patches/](patches/)), build con MKL e code object V5 |
+| PyTorch | tag `v2.15.0` (commit `31a77fc`) | 5 patch ([patches/](patches/)), build con MKL e code object V5 |
 | librerie ROCm 10.1 | wheel nightly di AMD `10.1.0a20260822` (`rocm.nightlies.amd.com/whl-multi-arch`) | nessuna modifica; si scaricano all'installazione |
 | runtime HIP | driver Adrenalin (runtime 5.7) | lo shim `amdhip64_7.dll` del kit [rocm-marconi](https://github.com/2s-2solution/rocm-marconi) offre le API di HIP 7 sopra il driver |
 | MIOpen | 3.6.0, rocm-libraries `416eae89` (lo stesso commit della nightly) | 5 patch, nel repository [miopen-gfx906](https://github.com/2s-2solution/miopen-gfx906); tutte attive |
 | torchvision | ramo principale (0.30.0a0, commit `4260301`) | compilata contro questa torch |
 | ponte rocblas-det | kit [rocm-marconi](https://github.com/2s-2solution/rocm-marconi/tree/main/rocblas-det), MIT | davanti alla `rocblas.dll` della wheel AMD: GEMM fp32 ripetibili al bit (vedi sotto) |
 
-## Le quattro patch di PyTorch
+## Le cinque patch di PyTorch
 
 - **[0001](patches/0001-ROCm-softmax-exp-a-64-bit-per-fp64-dim-1024.patch) — softmax fp64.** In
   `aten/src/ATen/native/cuda/SoftMax.cu`, nel ramo `USE_ROCM`, per righe di più di 1024 elementi
@@ -49,6 +49,16 @@ kit di sviluppo ROCm 10.1 si installa con pip (`rocm-sdk-devel`). Restano:
   (`gfx906:sramecc+:xnack-`) e su Windows i `:` non sono ammessi: ogni scrittura falliva
   (`Failed to write temporarily kernel cache file`) e i kernel jiterator si ricompilavano in ogni
   processo. I `:` diventano `_`.
+- **[0005](patches/0005-_addmm_activation-GELU-sulla-GPU-GELU-esatta-come-la.patch) — GELU esatta nel fast path del
+  Transformer** (22 dicembre 2026). In inferenza (`eval()` e `no_grad`)
+  `nn.TransformerEncoderLayer(activation="gelu")` passa da `torch._transformer_encoder_layer_fwd`, la
+  cui FFN chiama `_addmm_activation(use_gelu=True)`. Sulla GPU PyTorch applica la GELU approssimata
+  con la tangente iperbolica (`Blas.cpp`, per imitare l'epilogo GELU di cuBLASLt), sulla CPU quella
+  esatta: l'inferenza sulla GPU calcolava un'altra funzione rispetto alla CPU e all'addestramento
+  (uscita di uno strato con d_model 32: scarto 1e-5 dalla rete fp64 contro 5e-8 della CPU). Con la
+  GELU la patch salta il percorso Lt e applica la GELU esatta: GPU 4,6e-8. È un comportamento di
+  PyTorch ufficiale su ogni GPU, anche NVIDIA: qui La Ruota se ne discosta di proposito. Con le
+  wheel precedenti si aggira con `torch.backends.mha.set_fastpath_enabled(False)`.
 
 Le patch toccano i sorgenti `cuda/`; dopo hipify vanno applicate anche alle copie `hip/` generate
 (oppure si lancia hipify dopo averle applicate).
@@ -59,7 +69,7 @@ Servono Visual Studio 2022 Build Tools, Python 3.12, Git, e circa 3 ore con 8 co
 parallelo su 32 GB di RAM.
 
 1. Sorgenti: `git clone --branch v2.15.0 --recurse-submodules https://github.com/pytorch/pytorch`,
-   poi `python tools/amd_build/build_amd.py` (hipify) e le due patch.
+   poi `python tools/amd_build/build_amd.py` (hipify) e le cinque patch.
 2. Venv di build con Python 3.12: le wheel ROCm `10.1.0a20260822` dall'indice AMD (`rocm`,
    `rocm-sdk-core`, `rocm-sdk-libraries`, `rocm-sdk-device-gfx906`, `rocm-sdk-devel`), poi
    `python -m rocm_sdk path --root` per srotolare il kit; da PyPI `mkl-static==2026.2.0`,
@@ -86,7 +96,9 @@ rinomina la `rocblas.dll` della wheel AMD in `rocblas_ruota101.dll` e mette il p
 solo se lo sha256 dell'originale è quello per cui il ponte è costruito (`7080F485…`), altrimenti si
 ferma; `-SenzaPonte` lo salta. `verifica.py` confronta GPU e CPU (matmul, conv RGB, LSTM a 2 strati,
 softmax fp64, lstsq, MKL, compilazione MIOpen) e da dicembre controlla anche che una GEMM 192×64×6144
-ripeta al bit, che un processo con una GRU con dropout esca con 0 e che la cache jiterator si scriva.
+ripeta al bit, che un processo con una GRU con dropout esca con 0 e che la cache jiterator si scriva;
+dal 22 dicembre anche che uno strato Transformer con GELU in inferenza dia sulla GPU lo stesso
+risultato della CPU.
 
 ## GEMM fp32 ripetibili al bit (ponte rocblas-det, dicembre 2026)
 
@@ -141,3 +153,4 @@ Radeon VII, Windows 10 22H2, driver Adrenalin 25.Q3, 14 novembre 2026:
   compilano e danno scarti tra 1e-7 e 2e-6 dalla CPU (`verifica_miopen.py` di miopen-gfx906). Tutte e
   cinque le patch sono attive, anche con la MIOpen del pacchetto di novembre.
 - **Uscita 127 dopo una RNN con dropout** e **cache jiterator** su Windows: patch 0003 e 0004.
+- **GELU tanh nel fast path del Transformer sulla GPU** (22 dicembre): patch 0005.

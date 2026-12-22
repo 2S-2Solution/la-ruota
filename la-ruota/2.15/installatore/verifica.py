@@ -218,6 +218,22 @@ def p_gemm_ripetibile():
     return scarto(uscite[0], a @ b)
 
 
+def p_gelu_fastpath():
+    """_addmm_activation(use_gelu=True) e il fast path di nn.TransformerEncoderLayer(activation="gelu") in
+    eval: sulla GPU devono usare la GELU esatta come la CPU (prima della patch 0005 era la GELU tanh)."""
+    a, w, b = torch.randn(768, 32), torch.randn(128, 32) / 6, torch.randn(128) * 0.1
+    e1 = scarto(torch._addmm_activation(b.cuda(), a.cuda(), w.cuda().T, use_gelu=True),
+                torch._addmm_activation(b, a, w.T, use_gelu=True))
+    strato = torch.nn.TransformerEncoderLayer(32, 4, 128, 0.1, batch_first=True, activation="gelu").eval()
+    sg = torch.nn.TransformerEncoderLayer(32, 4, 128, 0.1, batch_first=True, activation="gelu")
+    sg.load_state_dict(strato.state_dict())
+    sg = sg.cuda().eval()
+    x = torch.randn(64, 12, 32)
+    with torch.no_grad():
+        e2 = scarto(sg(x.cuda()), strato(x))
+    return max(e1, e2)
+
+
 FIGLIO_DROPOUT = r'''
 import torch
 m = torch.nn.GRU(16, 32, num_layers=2, dropout=0.2, batch_first=True).cuda()
@@ -264,6 +280,7 @@ prova("lstsq, rango non pieno", p_lstsq, 0.5)
 prova("matmul CPU (MKL)", p_cpu_mkl, 0.5)
 prova("MIOpen compila con hipRTC", p_miopen_compila, 1e-4)
 prova("GEMM fp32 ripetibile al bit", p_gemm_ripetibile, 1e-4)
+prova("GELU esatta nel fast path", p_gelu_fastpath, 1e-5)
 prova("GRU con dropout, uscita pulita", p_uscita_dropout, 0.5)
 prova("jiterator, cache su disco", p_jiterator_cache, 1e-5)
 print(f"  durata totale              {time.time() - t0:.1f} s (la prima volta MIOpen compila i kernel)")

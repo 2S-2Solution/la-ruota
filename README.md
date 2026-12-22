@@ -34,11 +34,13 @@ quella della wheel, che ha solo le 0001-0003: la 0005 corregge una corsa nelle R
 
 **La Ruota 2.15** — **PyTorch 2.15.0** per la Radeon VII, sul kit **ROCm 10.1** di AMD e con
 **MIOpen 3.6** corretta per gfx906. Passa tutta la regressione di La Ruota (17 gruppi di prove contro
-la CPU) senza variabili d'ambiente; MKL per la CPU; torchvision 0.30.0a0. Corregge quattro difetti di
+la CPU) senza variabili d'ambiente; MKL per la CPU; torchvision 0.30.0a0. Corregge cinque difetti di
 PyTorch su ROCm: softmax fp64 a 32 bit sopra i 1024 elementi e lstsq che non segnala il rango non
 pieno (presenti anche nella wheel di AMD; da novembre), e da dicembre l'uscita con codice 127 a fine
 processo dopo ogni GRU/LSTM con dropout sulla GPU e la cache dei kernel jiterator che su Windows non
-si scriveva. Le cinque patch MIOpen per gfx906 sono tutte attive: il limite «il COMgr della ROCm 10.1
+si scriveva; dal 22 dicembre l'inferenza dei Transformer con GELU usa sulla GPU la GELU esatta come
+la CPU (PyTorch ufficiale usa sulla GPU la GELU approssimata nel fast path di
+`nn.TransformerEncoderLayer`). Le cinque patch MIOpen per gfx906 sono tutte attive: il limite «il COMgr della ROCm 10.1
 non assembla i kernel di MIOpen» scritto a novembre era sbagliato (le prove fuori da PyTorch usavano la
 COMgr 2.5 del driver, in `System32`; PyTorch precarica quella del kit). Richiede il kit
 [rocm-marconi](https://github.com/2s-2solution/rocm-marconi) 2026.11.14 o successivo. Sorgenti,
@@ -270,10 +272,12 @@ keeps off anyway), 0004 keeps them off on Windows. The wheel is unchanged.
 
 *La Ruota 2.15* — **PyTorch 2.15.0** for the Radeon VII on AMD's **ROCm 10.1** kit with **MIOpen 3.6**
 fixed for gfx906. It passes La Ruota's whole regression (17 test groups against the CPU) with no
-environment variables; MKL on the CPU; torchvision 0.30.0a0. It fixes four PyTorch-on-ROCm bugs: fp64
+environment variables; MKL on the CPU; torchvision 0.30.0a0. It fixes five PyTorch-on-ROCm bugs: fp64
 softmax computed with a 32-bit exp above 1024 elements and lstsq not reporting rank deficiency (also in
 AMD's wheel; since November), and since December the exit code 127 at process exit after any GRU/LSTM
-with dropout on the GPU, and the jiterator kernel cache that could not be written on Windows. All five
+with dropout on the GPU, and the jiterator kernel cache that could not be written on Windows; since
+22 December, Transformer inference with GELU uses the exact GELU on the GPU, like the CPU (upstream
+PyTorch uses the tanh approximation on the GPU in the `nn.TransformerEncoderLayer` fast path). All five
 MIOpen gfx906 patches are active: the November note "the ROCm 10.1 COMgr does not assemble MIOpen's
 kernels" was wrong (tests outside PyTorch picked up the driver's COMgr 2.5 in `System32`; PyTorch
 preloads the kit's). Requires the [rocm-marconi](https://github.com/2s-2solution/rocm-marconi)

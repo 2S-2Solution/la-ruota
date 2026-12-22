@@ -1,0 +1,75 @@
+From b16b384a41d7ab2dd1d8bc01192f0ec8103db159 Mon Sep 17 00:00:00 2001
+From: 2 Solution <info@2solution.it>
+Date: Tue, 22 Dec 2026 07:44:24 +0100
+Subject: [PATCH] _addmm_activation GELU sulla GPU: GELU esatta come la CPU
+ (fast path del Transformer)
+
+L'epilogo GELU di cuBLASLt/hipBLASLt e il ramo senza Lt applicavano la GELU tanh; la CPU
+(addmm_activation_out_cpu) quella esatta. E' la FFN del fast path di
+nn.TransformerEncoderLayer(activation="gelu") in eval + no_grad: sulla GPU l'inferenza
+calcolava un'altra funzione (scarto 1e-5 contro 5e-8 della CPU). Con la GELU si salta il
+percorso Lt e si applica la GELU esatta.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ aten/src/ATen/native/cuda/Blas.cpp | 8 +++++++-
+ aten/src/ATen/native/hip/Blas.cpp  | 8 +++++++-
+ 2 files changed, 14 insertions(+), 2 deletions(-)
+
+diff --git a/aten/src/ATen/native/cuda/Blas.cpp b/aten/src/ATen/native/cuda/Blas.cpp
+index f7d92a11..c0d3d715 100644
+--- a/aten/src/ATen/native/cuda/Blas.cpp
++++ b/aten/src/ATen/native/cuda/Blas.cpp
+@@ -532,6 +532,11 @@ Tensor& addmm_out_cuda_impl(Tensor& result, const Tensor& self, const Tensor& ma
+   const bool disable_addmm_cuda_lt_for_device = disable_addmm_cuda_lt;
+   // Condition on the input
+   disable_addmm_cuda_lt = disable_addmm_cuda_lt || !isInputCompliesAddmmCudaLt(result, self, mat1, mat2, beta, alpha, activation);
++  // La Ruota: l'epilogo GELU di cuBLASLt/hipBLASLt calcola la GELU approssimata (tanh), mentre la CPU
++  // (addmm_activation_out_cpu) e i moduli calcolano quella esatta. _addmm_activation(use_gelu=True) e' la
++  // FFN del fast path di nn.TransformerEncoderLayer(activation="gelu") in inferenza: con la tanh la GPU
++  // calcolava un'altra funzione (scarto 1e-5 contro 5e-8 della CPU). Con la GELU si salta il percorso Lt.
++  disable_addmm_cuda_lt = disable_addmm_cuda_lt || activation == Activation::GELU;
+ 
+   at::ScalarType scalar_type = mat1.scalar_type();
+   bool is_float_output_with_half_input = (scalar_type == at::ScalarType::Half || scalar_type == at::ScalarType::BFloat16) && result.scalar_type() == at::ScalarType::Float;
+@@ -687,8 +692,9 @@ Tensor& addmm_out_cuda_impl(Tensor& result, const Tensor& self, const Tensor& ma
+         at::relu_(const_cast<Tensor&>(*args.result));
+         break;
+       case Activation::GELU:
++        // La Ruota: GELU esatta, come addmm_activation_out_cpu (era "tanh", per imitare l'epilogo Lt)
+         // NOLINTNEXTLINE(cppcoreguidelines-pro-type-const-cast)
+-        at::gelu_(const_cast<Tensor&>(*args.result), "tanh");
++        at::gelu_(const_cast<Tensor&>(*args.result));
+         break;
+       default: break;
+     }
+diff --git a/aten/src/ATen/native/hip/Blas.cpp b/aten/src/ATen/native/hip/Blas.cpp
+index 530a3505..a47cba20 100644
+--- a/aten/src/ATen/native/hip/Blas.cpp
++++ b/aten/src/ATen/native/hip/Blas.cpp
+@@ -533,6 +533,11 @@ Tensor& addmm_out_cuda_impl(Tensor& result, const Tensor& self, const Tensor& ma
+   const bool disable_addmm_cuda_lt_for_device = disable_addmm_cuda_lt;
+   // Condition on the input
+   disable_addmm_cuda_lt = disable_addmm_cuda_lt || !isInputCompliesAddmmCudaLt(result, self, mat1, mat2, beta, alpha, activation);
++  // La Ruota: l'epilogo GELU di cuBLASLt/hipBLASLt calcola la GELU approssimata (tanh), mentre la CPU
++  // (addmm_activation_out_cpu) e i moduli calcolano quella esatta. _addmm_activation(use_gelu=True) e' la
++  // FFN del fast path di nn.TransformerEncoderLayer(activation="gelu") in inferenza: con la tanh la GPU
++  // calcolava un'altra funzione (scarto 1e-5 contro 5e-8 della CPU). Con la GELU si salta il percorso Lt.
++  disable_addmm_cuda_lt = disable_addmm_cuda_lt || activation == Activation::GELU;
+ 
+   at::ScalarType scalar_type = mat1.scalar_type();
+   bool is_float_output_with_half_input = (scalar_type == at::ScalarType::Half || scalar_type == at::ScalarType::BFloat16) && result.scalar_type() == at::ScalarType::Float;
+@@ -688,8 +693,9 @@ Tensor& addmm_out_cuda_impl(Tensor& result, const Tensor& self, const Tensor& ma
+         at::relu_(const_cast<Tensor&>(*args.result));
+         break;
+       case Activation::GELU:
++        // La Ruota: GELU esatta, come addmm_activation_out_cpu (era "tanh", per imitare l'epilogo Lt)
+         // NOLINTNEXTLINE(cppcoreguidelines-pro-type-const-cast)
+-        at::gelu_(const_cast<Tensor&>(*args.result), "tanh");
++        at::gelu_(const_cast<Tensor&>(*args.result));
+         break;
+       default: break;
+     }
+-- 
+2.54.0.windows.1
+
